@@ -2,25 +2,23 @@
 
 #include "common.h"
 #include "formula.h"
-
-#include <functional>
-#include <unordered_set>
+#include <optional>
 
 class Sheet;
 
 class Cell : public CellInterface {
 public:
     Cell(Sheet& sheet);
-    ~Cell();
+    ~Cell() override;
 
     void Set(std::string text);
     void Clear();
 
-    Value GetValue() const override;
-    std::string GetText() const override;
-    std::vector<Position> GetReferencedCells() const override;
-
-    bool IsReferenced() const;
+    [[nodiscard]] Value GetValue() const override;
+    [[nodiscard]] std::string GetText() const override;
+    [[nodiscard]] std::vector<Position> GetReferencedCells() const override;
+    [[nodiscard]] bool IsReferenced() const;
+    void InvalidateCellCache() const;
 
 private:
     class Impl;
@@ -28,9 +26,7 @@ private:
     class TextImpl;
     class FormulaImpl;
 
+    Sheet& sheet_;
     std::unique_ptr<Impl> impl_;
-
-    // Добавьте поля и методы для связи с таблицей, проверки циклических 
-    // зависимостей, графа зависимостей и т. д.
-
+    mutable std::optional<Value> cache_;
 };

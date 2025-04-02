@@ -1,1 +1,233 @@
-/* разместите здесь свой код */
+#include "sheet.h"
+
+#include <algorithm>
+#include <functional>
+#include <iostream>
+#include <queue>
+#include <stack>
+#include <utility>
+
+using namespace std::literals;
+
+Sheet::~Sheet() = default;
+
+void Sheet::ResizeCells(Position pos) {
+    if (static_cast<int>(cells_.size()) <= pos.row) {
+        cells_.resize(pos.row + 1);
+    }
+    if (static_cast<int>(cells_[pos.row].size()) <= pos.col) {
+        cells_[pos.row].resize(pos.col + 1);
+    }
+}
+
+void Sheet::UpdateSize(Position pos) {
+    size_.rows = std::max(size_.rows, pos.row + 1);
+    size_.cols = std::max(size_.cols, pos.col + 1);
+}
+
+void Sheet::RecalculateSize() {
+    size_ = {0, 0};
+    for (int row = 0; row < static_cast<int>(cells_.size()); ++row) {
+        for (int col = 0; col < static_cast<int>(cells_[row].size()); ++col) {
+            if (cells_[row][col]) {
+                size_.rows = std::max(size_.rows, row + 1);
+                size_.cols = std::max(size_.cols, col + 1);
+            }
+        }
+    }
+}
+
+void Sheet::UpdateDependencies(Position pos, const std::vector<Position>& referenced_cells) {
+    if (auto it = cell_to_cells_.find(pos); it != cell_to_cells_.end()) {
+        for (const auto& ref_cell : it->second) {
+            cell_to_cells_[ref_cell].erase(pos);
+            if (cell_to_cells_[ref_cell].empty()) {
+                cell_to_cells_.erase(ref_cell);
+            }
+        }
+        cell_to_cells_.erase(it);
+    }
+
+    if (!referenced_cells.empty()) {
+        cell_to_cells_[pos].insert(referenced_cells.begin(), referenced_cells.end());
+    }
+
+    InvalidateCache(pos);
+}
+
+void Sheet::InvalidateCache(Position pos) {
+    std::unordered_set<Position, PositionHasher> invalidated;
+    std::queue<Position> queue;
+    queue.push(pos);
+    invalidated.insert(pos);
+
+    while (!queue.empty()) {
+        Position current_pos = queue.front();
+        queue.pop();
+
+        if (auto* cell = dynamic_cast<Cell*>(GetCell(current_pos))) {
+            cell->InvalidateCellCache();
+        }
+
+        for (const auto& [cell, r_cells] : cell_to_cells_) {
+            if (r_cells.count(current_pos) && !invalidated.count(cell)) {
+                queue.push(cell);
+                invalidated.insert(cell);
+            }
+        }
+    }
+}
+
+bool Sheet::HasCircularDependency(Position start_pos) {
+    std::unordered_set<Position, PositionHasher> visited;
+    std::unordered_set<Position, PositionHasher> recursion_stack;
+    std::stack<std::pair<Position, bool>> stack;
+
+    stack.emplace(start_pos, false);
+
+    while (!stack.empty()) {
+        auto [current_pos, is_processed] = stack.top();
+        stack.pop();
+
+        if (is_processed) {
+            recursion_stack.erase(current_pos);
+            continue;
+        }
+
+        if (recursion_stack.count(current_pos)) {
+            return true;
+        }
+
+        if (visited.count(current_pos)) {
+            continue;
+        }
+
+        visited.insert(current_pos);
+        recursion_stack.insert(current_pos);
+        stack.emplace(current_pos, true);
+
+        if (cell_to_cells_.count(current_pos)) {
+            for (const auto& cell : cell_to_cells_[current_pos]) {
+                stack.emplace(cell, false);
+            }
+        }
+    }
+
+    return false;
+}
+
+void Sheet::HandleFormulaCell(Position pos, std::unique_ptr<Cell>& old_cell) {
+    std::vector<Position> referenced_cells = cells_[pos.row][pos.col]->GetReferencedCells();
+
+    for (const auto cell_pos : referenced_cells) {
+        if (cell_pos == pos) {
+            throw CircularDependencyException("Circular dependency"s);
+        }
+        ResizeCells(cell_pos);
+        if (!GetCell(cell_pos)) {
+            cells_[cell_pos.row][cell_pos.col] = std::make_unique<Cell>(*this);
+            cells_[cell_pos.row][cell_pos.col]->Set("");
+            UpdateDependencies(cell_pos, {});
+        }
+    }
+
+    UpdateDependencies(pos, referenced_cells);
+
+    if (HasCircularDependency(pos)) {
+        UpdateDependencies(pos, {});
+        if (old_cell) {
+            cells_[pos.row][pos.col] = std::move(old_cell);
+        } else {
+            cells_[pos.row][pos.col].reset();
+        }
+        throw CircularDependencyException("Circular dependency");
+    }
+}
+
+void Sheet::SetCell(Position pos, std::string text) {
+    if (!pos.IsValid()) {
+        throw InvalidPositionException("Invalid position");
+    }
+    ResizeCells(pos);
+
+    std::unique_ptr<Cell> old_cell;
+    if (cells_[pos.row][pos.col]) {
+        old_cell = std::move(cells_[pos.row][pos.col]);
+    }
+
+    cells_[pos.row][pos.col] = std::make_unique<Cell>(*this);
+    cells_[pos.row][pos.col]->Set(text);
+
+    if (!text.empty() && text[0] == FORMULA_SIGN) {
+        HandleFormulaCell(pos, old_cell);
+    }
+
+    UpdateSize(pos);
+}
+
+const CellInterface* Sheet::GetCell(Position pos) const {
+    if (!pos.IsValid()) {
+        throw InvalidPositionException("Invalid position");
+    }
+
+    if (pos.row < static_cast<int>(cells_.size()) && pos.col < static_cast<int>(cells_[pos.row].size())) {
+        return cells_[pos.row][pos.col].get();
+    }
+
+    return nullptr;
+}
+
+CellInterface* Sheet::GetCell(Position pos) {
+    return const_cast<CellInterface*>(std::as_const(*this).GetCell(pos));
+}
+
+void Sheet::ClearCell(Position pos) {
+    if (!pos.IsValid()) {
+        throw InvalidPositionException("Invalid Position");
+    }
+    if (pos.row < static_cast<int>(cells_.size()) && pos.col < static_cast<int>(cells_[pos.row].size()) && cells_[pos.row][pos.col]) {
+        cells_[pos.row][pos.col].reset();
+        UpdateDependencies(pos, {});
+        RecalculateSize();
+    }
+}
+
+Size Sheet::GetPrintableSize() const {
+    return size_;
+}
+
+void Sheet::PrintValues(std::ostream& output) const {
+    for (int row = 0; row < size_.rows; ++row) {
+        for (int col = 0; col < size_.cols; ++col) {
+            const Position pos = {row, col};
+            if (const CellInterface* cell = GetCell(pos)) {
+                std::visit([&output](const auto& value) {
+                    output << value;
+                }, cell->GetValue());
+            }
+            if (col < size_.cols - 1) {
+                output << '\t';
+            }
+        }
+        output << '\n';
+    }
+}
+
+void Sheet::PrintTexts(std::ostream& output) const {
+    for (int row = 0; row < size_.rows; ++row) {
+        for (int col = 0; col < size_.cols; ++col) {
+            const Position pos = {row, col};
+            if (const CellInterface* cell = GetCell(pos)) {
+                output << cell->GetText();
+            }
+            if (col < size_.cols - 1) {
+                output << '\t';
+            }
+        }
+        output << '\n';
+    }
+}
+
+std::unique_ptr<SheetInterface> CreateSheet() {
+    return std::make_unique<Sheet>();
+}
