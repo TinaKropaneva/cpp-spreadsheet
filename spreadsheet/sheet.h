@@ -28,7 +28,7 @@ private:
     void ResizeCells(Position pos);
     void UpdateSize(Position pos);
     void RecalculateSize();
-    void HandleFormulaCell(Position pos, std::unique_ptr<Cell>& old_cell);
+    void HandleFormulaCell(Position pos, std::unique_ptr<Cell>& old_cell, const std::vector<Position>& old_ref_cells);
     void UpdateDependencies(Position pos, const std::vector<Position> &new_dependencies);
     bool HasCircularDependency(Position pos);
     void InvalidateCache(Position pos);

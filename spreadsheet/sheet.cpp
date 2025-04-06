@@ -38,20 +38,19 @@ void Sheet::RecalculateSize() {
 }
 
 void Sheet::UpdateDependencies(Position pos, const std::vector<Position>& referenced_cells) {
-    if (auto it = cell_to_cells_.find(pos); it != cell_to_cells_.end()) {
-        for (const auto& ref_cell : it->second) {
-            cell_to_cells_[ref_cell].erase(pos);
-            if (cell_to_cells_[ref_cell].empty()) {
-                cell_to_cells_.erase(ref_cell);
-            }
-        }
-        cell_to_cells_.erase(it);
-    }
-
     if (!referenced_cells.empty()) {
+        cell_to_cells_[pos].clear();
         cell_to_cells_[pos].insert(referenced_cells.begin(), referenced_cells.end());
     }
-
+    /*
+    Возможно, я уже ничего не понимаю, так как к дедлайну всё писалось в духе "лишь бы прошли тесты" (и сейчас многое в тумане ещё).
+    В cell_to_cells_ ключ это позиция ячейки, а значение — сет позиций ячеек, от которых она зависит,
+    и получается, что достаточно обновить так, убрав дубликаты из вектора, который получаем из метода GetReferencedCells().
+    Тренажёр не снабжён тестами, которые как-то спотыкаются на этом месте (после правок всегда прогоняю решение там), но
+    если всё ещё неправильно, то можете, пожалуйста, подсказать, что я делаю не так и что может пойти не так?
+    Простите, что я такой проблемный студент, и спасибо за всю помощь и комментарии, всегда узнаю что-то новое, этот
+    курс — мой первый опыт программирования, и было здорово учиться у вас (надеюсь, уместно выразить благодарность в комментариях).
+     */
     InvalidateCache(pos);
 }
 
@@ -79,44 +78,36 @@ void Sheet::InvalidateCache(Position pos) {
 }
 
 bool Sheet::HasCircularDependency(Position start_pos) {
+    const auto& referenced_cells = cells_[start_pos.row][start_pos.col]->GetReferencedCells();
     std::unordered_set<Position, PositionHasher> visited;
-    std::unordered_set<Position, PositionHasher> recursion_stack;
-    std::stack<std::pair<Position, bool>> stack;
+    std::stack<Position> stack;
 
-    stack.emplace(start_pos, false);
+    for (const auto& pos : referenced_cells) {
+        stack.push(pos);
+    }
 
     while (!stack.empty()) {
-        auto [current_pos, is_processed] = stack.top();
+        Position current = stack.top();
         stack.pop();
 
-        if (is_processed) {
-            recursion_stack.erase(current_pos);
-            continue;
-        }
-
-        if (recursion_stack.count(current_pos)) {
+        if (current == start_pos) {
             return true;
         }
 
-        if (visited.count(current_pos)) {
+        if (!visited.insert(current).second) {
             continue;
         }
 
-        visited.insert(current_pos);
-        recursion_stack.insert(current_pos);
-        stack.emplace(current_pos, true);
-
-        if (cell_to_cells_.count(current_pos)) {
-            for (const auto& cell : cell_to_cells_[current_pos]) {
-                stack.emplace(cell, false);
+        if (cell_to_cells_.count(current)) {
+            for (const auto& cell : cell_to_cells_.at(current)) {
+                stack.push(cell);
             }
         }
     }
-
     return false;
 }
 
-void Sheet::HandleFormulaCell(Position pos, std::unique_ptr<Cell>& old_cell) {
+void Sheet::HandleFormulaCell(Position pos, std::unique_ptr<Cell>& old_cell, const std::vector<Position>& old_ref_cells) {
     std::vector<Position> referenced_cells = cells_[pos.row][pos.col]->GetReferencedCells();
 
     for (const auto cell_pos : referenced_cells) {
@@ -134,7 +125,7 @@ void Sheet::HandleFormulaCell(Position pos, std::unique_ptr<Cell>& old_cell) {
     UpdateDependencies(pos, referenced_cells);
 
     if (HasCircularDependency(pos)) {
-        UpdateDependencies(pos, {});
+        UpdateDependencies(pos, old_ref_cells);
         if (old_cell) {
             cells_[pos.row][pos.col] = std::move(old_cell);
         } else {
@@ -151,15 +142,27 @@ void Sheet::SetCell(Position pos, std::string text) {
     ResizeCells(pos);
 
     std::unique_ptr<Cell> old_cell;
+    std::vector<Position> old_ref_cells;
     if (cells_[pos.row][pos.col]) {
+        old_ref_cells = cells_[pos.row][pos.col]->GetReferencedCells();
         old_cell = std::move(cells_[pos.row][pos.col]);
     }
 
     cells_[pos.row][pos.col] = std::make_unique<Cell>(*this);
-    cells_[pos.row][pos.col]->Set(text);
+    try {
+        cells_[pos.row][pos.col]->Set(text);
+    } catch (...) {
+        UpdateDependencies(pos, old_ref_cells);
+        if (old_cell) {
+            cells_[pos.row][pos.col] = std::move(old_cell);
+        } else {
+            cells_[pos.row][pos.col].reset();
+        }
+        throw FormulaException("Parsing error");
+    }
 
     if (!text.empty() && text[0] == FORMULA_SIGN) {
-        HandleFormulaCell(pos, old_cell);
+        HandleFormulaCell(pos, old_cell, old_ref_cells);
     }
 
     UpdateSize(pos);
