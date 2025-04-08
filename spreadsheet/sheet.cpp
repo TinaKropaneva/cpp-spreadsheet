@@ -38,19 +38,16 @@ void Sheet::RecalculateSize() {
 }
 
 void Sheet::UpdateDependencies(Position pos, const std::vector<Position>& referenced_cells) {
+    direct_deps_[pos].clear();
+    reverse_deps_[pos].clear();
+
     if (!referenced_cells.empty()) {
-        cell_to_cells_[pos].clear();
-        cell_to_cells_[pos].insert(referenced_cells.begin(), referenced_cells.end());
+        direct_deps_[pos].insert(referenced_cells.begin(), referenced_cells.end());
+        for (const auto& ref_pos : referenced_cells) {
+            reverse_deps_[ref_pos].insert(pos);
+        }
     }
-    /*
-    Возможно, я уже ничего не понимаю, так как к дедлайну всё писалось в духе "лишь бы прошли тесты" (и сейчас многое в тумане ещё).
-    В cell_to_cells_ ключ это позиция ячейки, а значение — сет позиций ячеек, от которых она зависит,
-    и получается, что достаточно обновить так, убрав дубликаты из вектора, который получаем из метода GetReferencedCells().
-    Тренажёр не снабжён тестами, которые как-то спотыкаются на этом месте (после правок всегда прогоняю решение там), но
-    если всё ещё неправильно, то можете, пожалуйста, подсказать, что я делаю не так и что может пойти не так?
-    Простите, что я такой проблемный студент, и спасибо за всю помощь и комментарии, всегда узнаю что-то новое, этот
-    курс — мой первый опыт программирования, и было здорово учиться у вас (надеюсь, уместно выразить благодарность в комментариях).
-     */
+
     InvalidateCache(pos);
 }
 
@@ -68,7 +65,7 @@ void Sheet::InvalidateCache(Position pos) {
             cell->InvalidateCellCache();
         }
 
-        for (const auto& [cell, r_cells] : cell_to_cells_) {
+        for (const auto& [cell, r_cells] : reverse_deps_) {
             if (r_cells.count(current_pos) && !invalidated.count(cell)) {
                 queue.push(cell);
                 invalidated.insert(cell);
@@ -98,8 +95,8 @@ bool Sheet::HasCircularDependency(Position start_pos) {
             continue;
         }
 
-        if (cell_to_cells_.count(current)) {
-            for (const auto& cell : cell_to_cells_.at(current)) {
+        if (direct_deps_.count(current)) {
+            for (const auto& cell : direct_deps_.at(current)) {
                 stack.push(cell);
             }
         }
@@ -107,7 +104,7 @@ bool Sheet::HasCircularDependency(Position start_pos) {
     return false;
 }
 
-void Sheet::HandleFormulaCell(Position pos, std::unique_ptr<Cell>& old_cell, const std::vector<Position>& old_ref_cells) {
+void Sheet::HandleFormulaCell(Position pos, std::unique_ptr<Cell>&& old_cell, const std::vector<Position>& old_ref_cells) {
     std::vector<Position> referenced_cells = cells_[pos.row][pos.col]->GetReferencedCells();
 
     for (const auto cell_pos : referenced_cells) {
@@ -162,7 +159,9 @@ void Sheet::SetCell(Position pos, std::string text) {
     }
 
     if (!text.empty() && text[0] == FORMULA_SIGN) {
-        HandleFormulaCell(pos, old_cell, old_ref_cells);
+        HandleFormulaCell(pos, std::move(old_cell), old_ref_cells);
+    } else {
+        UpdateDependencies(pos, cells_[pos.row][pos.col]->GetReferencedCells());
     }
 
     UpdateSize(pos);
