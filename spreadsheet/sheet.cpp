@@ -38,8 +38,15 @@ void Sheet::RecalculateSize() {
 }
 
 void Sheet::UpdateDependencies(Position pos, const std::vector<Position>& referenced_cells) {
-    direct_deps_[pos].clear();
-    reverse_deps_[pos].clear();
+    if (auto it = direct_deps_.find(pos); it != direct_deps_.end()) {
+        for (const auto& ref_pos : it->second) { // для каждой ячейки, от которой зависим,
+            reverse_deps_[ref_pos].erase(pos);   // удаляется обратная зависимость
+            if (reverse_deps_[ref_pos].empty()) {
+                reverse_deps_.erase(ref_pos);   // очистка пустых зависимостей, чтобы не хранить лишнее
+            }
+        }
+        direct_deps_.erase(it);
+    }
 
     if (!referenced_cells.empty()) {
         direct_deps_[pos].insert(referenced_cells.begin(), referenced_cells.end());
@@ -161,7 +168,7 @@ void Sheet::SetCell(Position pos, std::string text) {
     if (!text.empty() && text[0] == FORMULA_SIGN) {
         HandleFormulaCell(pos, std::move(old_cell), old_ref_cells);
     } else {
-        UpdateDependencies(pos, cells_[pos.row][pos.col]->GetReferencedCells());
+        UpdateDependencies(pos, cells_[pos.row][pos.col]->GetReferencedCells()); //кэш инвалидируется внутри метода
     }
 
     UpdateSize(pos);
