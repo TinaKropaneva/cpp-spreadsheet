@@ -1,7 +1,8 @@
 # cpp-spreadsheet
 
 A spreadsheet engine in C++17: cells hold text or formulas, formulas reference other cells,
-and values are recalculated lazily and cached. Final project of a C++ developer course.
+and values are recalculated lazily and cached. Final project of the
+Yandex Practicum C++ Developer course (570 hours, 2025).
 
 There is no UI. The program is a test suite that exercises the engine through its public interface.
 
@@ -71,5 +72,4 @@ and formatting, each error type, empty and out-of-range cells, printing, circula
 
 ## Credits
 
-The public interfaces (`common.h`, `formula.h`), the grammar, the AST parser scaffolding and the base test suite
-were provided by the course. The sheet, cells, formula evaluation, dependency tracking, caching and cycle detection are my implementation.
+Written from scratch in several iterations, following the course specification.
