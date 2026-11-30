@@ -249,7 +249,7 @@ void TestErrorArithmetic() {
 void TestEmptyCellTreatedAsZero() {
     auto sheet = CreateSheet();
     sheet->SetCell("A1"_pos, "=B2");
-    ASSERT_EQUAL(sheet->GetCell("A1"_pos)->GetValue(), CellInterface::Value(0.0));
+    ASSERT_EQUAL(std::get<double>(sheet->GetCell("A1"_pos)->GetValue()), 0.0);
 }
 
 void TestFormulaInvalidPosition() {
@@ -346,6 +346,23 @@ void TestCellCircularReferences() {
     ASSERT(caught);
     ASSERT_EQUAL(sheet->GetCell("M6"_pos)->GetText(), "Ready");
 }
+
+// После изменения ячейки зависящие от неё формулы (в том числе транзитивно)
+// должны пересчитываться, а не отдавать старое значение из кэша
+void TestCacheInvalidation() {
+    auto sheet = CreateSheet();
+    sheet->SetCell("A1"_pos, "1");
+    sheet->SetCell("B1"_pos, "=A1+1");
+    sheet->SetCell("C1"_pos, "=B1*10");
+    ASSERT_EQUAL(std::get<double>(sheet->GetCell("C1"_pos)->GetValue()), 20.0);
+
+    sheet->SetCell("A1"_pos, "2");
+    ASSERT_EQUAL(std::get<double>(sheet->GetCell("B1"_pos)->GetValue()), 3.0);
+    ASSERT_EQUAL(std::get<double>(sheet->GetCell("C1"_pos)->GetValue()), 30.0);
+
+    sheet->ClearCell("A1"_pos);
+    ASSERT_EQUAL(std::get<double>(sheet->GetCell("C1"_pos)->GetValue()), 10.0);
+}
 }  // namespace
 
 int main() {
@@ -369,4 +386,5 @@ int main() {
     RUN_TEST(tr, TestCellReferences);
     RUN_TEST(tr, TestFormulaIncorrect);
     RUN_TEST(tr, TestCellCircularReferences);
+    RUN_TEST(tr, TestCacheInvalidation);
 }
