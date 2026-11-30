@@ -72,10 +72,12 @@ void Sheet::InvalidateCache(Position pos) {
             cell->InvalidateCellCache();
         }
 
-        for (const auto& [cell, r_cells] : reverse_deps_) {
-            if (r_cells.count(current_pos) && !invalidated.count(cell)) {
-                queue.push(cell);
-                invalidated.insert(cell);
+        // reverse_deps_[X] хранит ячейки, которые ссылаются на X, — их кэш и нужно сбросить
+        if (auto it = reverse_deps_.find(current_pos); it != reverse_deps_.end()) {
+            for (const auto& dependent : it->second) {
+                if (invalidated.insert(dependent).second) {
+                    queue.push(dependent);
+                }
             }
         }
     }
